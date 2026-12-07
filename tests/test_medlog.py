@@ -1,12 +1,26 @@
-"""Tests for MedLog models and storage."""
+"""Tests for MedLog models, storage, and CLI."""
 
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import date, datetime
 
 from medlog.models import Appointment, DoseLog, Medication, parse_date, parse_dose, parse_time
 from medlog.storage import Storage
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def run_medlog(storage: str, *args):
+    return subprocess.run(
+        [sys.executable, "-m", "medlog", "--storage", storage, *args],
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+    )
 
 
 class TestMedication(unittest.TestCase):
@@ -111,6 +125,55 @@ class TestStorage(unittest.TestCase):
         self.assertEqual(storage.medications, [])
         self.assertEqual(storage.doses, [])
         self.assertEqual(storage.appointments, [])
+
+
+class TestCLI(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        self.storage = os.path.join(self.tmpdir, "medlog.json")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir)
+
+    def test_add_med_then_list(self):
+        result = run_medlog(self.storage, "add-med", "Lisinopril", "10 mg", "08:00,20:00")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Lisinopril", result.stdout)
+
+        result = run_medlog(self.storage, "list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Lisinopril", result.stdout)
+        self.assertIn("10 mg", result.stdout)
+
+    def test_add_appt_then_upcoming(self):
+        result = run_medlog(
+            self.storage, "add-appt", "Cardiology", "2027-01-15", "--time", "10:30", "--notes", "Dr. Patel"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        result = run_medlog(self.storage, "upcoming")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Cardiology", result.stdout)
+
+    def test_export_csv_creates_file(self):
+        run_medlog(self.storage, "add-med", "Lisinopril", "10 mg", "08:00")
+        run_medlog(self.storage, "log-dose", "Lisinopril")
+        result = run_medlog(self.storage, "export-csv", os.path.join(self.tmpdir, "out.csv"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.tmpdir, "out.csv")))
+        with open(os.path.join(self.tmpdir, "out.csv"), encoding="utf-8") as handle:
+            header = handle.readline()
+        self.assertIn("medication", header)
+        self.assertIn("dose", header)
+
+    def test_invalid_med_fails(self):
+        result = run_medlog(self.storage, "add-med", "", "not a dose", "25:00")
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_version(self):
+        result = run_medlog(self.storage, "--version")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("medlog 1.0.0", result.stdout)
 
 
 if __name__ == "__main__":

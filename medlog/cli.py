@@ -17,6 +17,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Local-first medication and appointment tracker for caregivers.",
     )
     parser.add_argument("--storage", default=DEFAULT_STORAGE, help="path to JSON storage file")
+    parser.add_argument("--version", action="version", version="medlog 1.0.0")
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("add-med", help="add a medication")
